@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Aptitude Arena</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#fafaf7;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--bd:#e3e2db;--ac:#2f5fd0;--ok:#1f8a4c;--warn:#c2410c}
+@media(prefers-color-scheme:dark){:root{--bg:#161615;--card:#201f1e;--tx:#ecebe6;--mut:#9a9992;--bd:#34332f;--ac:#7aa2ff;--ok:#4ac183;--warn:#fb923c;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}h1{font-size:1.4rem;margin:.2em 0}h2{font-size:1.1rem;margin:1.2em 0 .5em}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin:10px 0}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.mut{color:var(--mut);font-size:.9rem}
+button{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;padding:8px 14px;cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}button:disabled{opacity:.5;cursor:default}
+.opt{display:block;width:100%;text-align:left;margin:8px 0;padding:10px 12px}.opt.sel{outline:2px solid var(--ac)}.opt.good{outline:2px solid var(--ok)}.opt.bad{outline:2px solid var(--warn)}
+.banner{background:var(--warn);color:#fff;border-radius:10px;padding:10px 14px;margin:10px 0}
+.tag{font-size:.75rem;border:1px solid var(--bd);border-radius:99px;padding:2px 8px;color:var(--mut)}.ok{color:var(--ok)}.wr{color:var(--warn)}
+input,textarea{font:inherit;width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);margin:4px 0 10px}
+textarea{min-height:120px;font-family:ui-monospace,monospace;font-size:.85rem}.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--bd);padding:6px 10px;text-align:left;white-space:nowrap}
+.bar{height:6px;background:var(--bd);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
+</style></head><body><main id="app"><p class="mut">Loading…</p></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ===== PASTE YOUR SUPABASE VALUES HERE (Project Settings -> API) =====
+const SUPABASE_URL="https://jhkrhajotwxengxrzddq.supabase.co";
+const SUPABASE_ANON_KEY="sb_publishable_U1brKW84A8j6TnO4S6FhjA_zr-2Nhje";
+// =====================================================================
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+const app=document.getElementById("app");
+const esc=t=>String(t==null?"":t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=ms=>new Date(ms).toLocaleString([], {dateStyle:"medium",timeStyle:"short"});
+const left=ms=>{const m=Math.max(0,Math.round(ms/6e4));return m>=1440?Math.floor(m/1440)+"d "+Math.floor(m%1440/60)+"h":m>=60?Math.floor(m/60)+"h "+m%60+"m":m+"m"};
+let me,profile,isAdmin=false,sets=[],mine={},allProfiles=[],allDone=[],cur=null,ans={},idx=0,review=false,msg="",notified={};
+
+async function boot(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return loginView();
+  me=session.user;
+  const {data:p}=await sb.from("profiles").select("*").eq("id",me.id).maybeSingle();
+  if(!p)return nameView();
+  profile=p;await load();home();
+  setInterval(()=>{if(!cur){home();notify()}},60000);
+}
+function loginView(){app.innerHTML='<h1>Aptitude Arena</h1><div class="card"><p>Sign in with Google to practise with your team.</p><button class="p" onclick="signIn()">Continue with Google</button></div>'}
+async function signIn(){await sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin+location.pathname}})}
+async function signOut(){await sb.auth.signOut();location.reload()}
+function nameView(){app.innerHTML='<h1>Welcome</h1><div class="card"><p>Enter your full name so your admin can see who has finished.</p><input id="nm" placeholder="Your full name" value="'+esc(me.user_metadata?.full_name||"")+'"><button class="p" onclick="saveName()">Save and continue</button><div id="er" class="wr"></div></div>'}
+async function saveName(){const n=document.getElementById("nm").value.trim();if(n.length<2){document.getElementById("er").textContent="Please enter your name.";return}
+  const {error}=await sb.from("profiles").insert({id:me.id,name:n});if(error){document.getElementById("er").textContent=error.message;return}boot()}
+async function load(){
+  isAdmin=!!(await sb.rpc("is_admin")).data;
+  sets=((await sb.from("sets").select("*").order("deadline")).data||[]).map(s=>({...s,dl:Date.parse(s.deadline)}));
+  mine={};((await sb.from("completions").select("set_id,submitted_at")).data||[]).filter(c=>true).forEach(c=>mine[c.set_id]=1);
+  if(isAdmin){allProfiles=(await sb.from("profiles").select("id,name").order("name")).data||[];allDone=(await sb.from("completions").select("user_id,set_id")).data||[]}
+}
+function home(){
+  const now=Date.now();let h='<div class="row"><h1>Aptitude Arena</h1><span class="mut">'+esc(profile.name)+' · <a href="#" onclick="signOut();return false">Sign out</a></span></div><p class="mut">Your answers and scores are private to you. The admin only sees whether you have finished.</p>';
+  if(msg)h+='<div class="banner">'+esc(msg)+'</div>';
+  sets.filter(s=>!mine[s.id]&&s.dl>now&&s.dl-now<864e5).forEach(s=>h+='<div class="banner">⏰ “'+esc(s.title)+'” closes in '+left(s.dl-now)+'. You haven’t submitted yet.</div>');
+  if("Notification" in window&&Notification.permission==="default")h+='<button onclick="askNotif()">Enable deadline alerts</button>';
+  h+='<h2>Practice sets</h2>';if(!sets.length)h+='<div class="card mut">No sets yet.</div>';
+  sets.forEach(s=>{const d=!!mine[s.id],open=s.dl>now;
+    h+='<div class="card row"><div><b>'+esc(s.title)+'</b> <span class="tag">'+s.questions.length+' questions</span><div class="mut">'+(open?"Closes "+fmt(s.dl)+" ("+left(s.dl-now)+" left)":"Closed "+fmt(s.dl))+'</div></div><div>'+
+    (d?'<span class="ok">✓ Submitted</span> <button onclick="openSet(\''+s.id+'\',true)">Review</button>':open?'<button class="p" onclick="openSet(\''+s.id+'\')">Start / Continue</button>':'<span class="wr">Missed</span>')+'</div></div>'});
+  if(isAdmin)h+=adminHtml();app.innerHTML=h;
+}
+async function askNotif(){try{await Notification.requestPermission()}catch(e){}home()}
+function notify(){if(!("Notification" in window)||Notification.permission!=="granted")return;const now=Date.now();
+  sets.forEach(s=>{if(!mine[s.id]&&s.dl>now&&s.dl-now<36e5&&!notified[s.id]){notified[s.id]=1;new Notification("Aptitude deadline soon",{body:s.title+" closes in "+left(s.dl-now)})}})}
+
+function adminHtml(){
+  let h='<h2>Admin: new practice set</h2><div class="card"><label>Title</label><input id="t" placeholder="Day 1"><label>Deadline</label><input id="dl" type="datetime-local"><label>Questions JSON (upload or paste)</label><input id="f" type="file" accept=".json,application/json" onchange="loadFile(this)"><textarea id="j"></textarea><button class="p" onclick="publishSet()">Publish set</button> <span class="mut">Same title replaces that set.</span><div id="st" class="mut" style="margin-top:8px"></div></div>';
+  h+='<h2>Admin: completion</h2><div class="card scroll"><table><tr><th>Participant</th>'+sets.map(s=>'<th>'+esc(s.title)+'</th>').join('')+'</tr>';
+  if(!allProfiles.length)h+='<tr><td class="mut">Nobody has signed in yet.</td></tr>';
+  allProfiles.forEach(p=>h+='<tr><td>'+esc(p.name)+'</td>'+sets.map(s=>'<td>'+(allDone.some(d=>d.user_id===p.id&&d.set_id===s.id)?'<span class="ok">✓ Done</span>':'<span class="wr">Pending</span>')+'</td>').join('')+'</tr>');
+  h+='</table></div>';
+  if(sets.length)h+='<div class="card">'+sets.map(s=>'<button onclick="delSet(\''+s.id+'\',\''+esc(s.title).replace(/'/g,"")+'\')">Delete “'+esc(s.title)+'”</button>').join(" ")+'</div>';
+  return h;
+}
+function st(t){const e=document.getElementById("st");if(e)e.textContent=t}
+function loadFile(el){const f=el.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{const t=String(r.result).replace(/^\uFEFF/,"");document.getElementById("j").value=t;try{st("Loaded "+f.name+": "+JSON.parse(t).length+" questions. Add a title and deadline, then Publish.")}catch(e){st("Loaded, but not valid JSON: "+e.message)}};
+  r.onerror=()=>st("Could not read that file. Paste its contents instead.");r.readAsText(f)}
+async function publishSet(){
+  const title=document.getElementById("t").value.trim(),dl=document.getElementById("dl").value,raw=document.getElementById("j").value.trim().replace(/^\uFEFF/,"");let q;
+  if(!title)return st("Add a title, like Day 1.");if(!dl)return st("Pick a deadline date and time.");if(!raw)return st("Choose the JSON file or paste it first.");
+  try{q=JSON.parse(raw)}catch(e){return st("That JSON isn’t valid: "+e.message)}
+  if(!Array.isArray(q)||!q.length||q.some(x=>!x.q||!Array.isArray(x.options)||x.options.length<2||!Number.isInteger(x.answer)||x.answer<0||x.answer>=x.options.length))return st("Each question needs q, options (2 or more) and answer as a 0-based number.");
+  const questions=q.map(x=>({q:String(x.q),options:x.options.map(String),answer:x.answer,explanation:String(x.explanation||""),category:String(x.category||"")}));
+  const old=sets.find(s=>s.title.toLowerCase()===title.toLowerCase());
+  if(old&&!confirm("A set called “"+old.title+"” exists. Replace it?"))return;
+  const row={title,deadline:new Date(dl).toISOString(),questions};
+  const {error}=old?await sb.from("sets").update(row).eq("id",old.id):await sb.from("sets").insert(row);
+  if(error)return st("Could not publish: "+error.message);msg="Published “"+title+"” with "+questions.length+" questions.";await load();home();
+}
+async function delSet(id,t){if(!confirm("Delete “"+t+"” and everyone’s answers for it?"))return;const {error}=await sb.from("sets").delete().eq("id",id);msg=error?error.message:"Deleted.";await load();home()}
+
+async function openSet(id,rv){
+  cur=sets.find(s=>s.id===id);review=!!rv;idx=0;ans={};
+  const {data}=await sb.from("attempts").select("answers").eq("user_id",me.id).eq("set_id",id).maybeSingle();
+  if(data)ans=data.answers||{};quiz();
+}
+function score(){return cur.questions.reduce((a,q,i)=>a+(ans[i]===q.answer?1:0),0)}
+function quiz(){
+  const q=cur.questions[idx],n=cur.questions.length,locked=review||Date.now()>cur.dl;
+  let h='<div class="row"><button onclick="leave()">← Back</button><span class="mut">'+esc(cur.title)+(locked?"":" · closes "+fmt(cur.dl))+'</span></div><div class="bar" style="margin:12px 0"><i style="width:'+((idx+1)/n*100)+'%"></i></div><div class="card"><div class="mut">Question '+(idx+1)+' of '+n+' '+(q.category?'<span class="tag">'+esc(q.category)+'</span>':'')+'</div><p><b>'+esc(q.q)+'</b></p>';
+  q.options.forEach((o,i)=>{let c="opt";if(review){if(i===q.answer)c+=" good";else if(ans[idx]===i)c+=" bad"}else if(ans[idx]===i)c+=" sel";
+    h+='<button class="'+c+'" '+(locked?"disabled":"")+' onclick="pick('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>'});
+  if(review)h+='<p>'+(ans[idx]===q.answer?'<b class="ok">Correct.</b>':'<b class="wr">'+(ans[idx]==null?"Not answered.":"Not quite.")+'</b>')+' '+esc(q.explanation)+'</p>';
+  h+='</div><div class="row"><button '+(idx?"":"disabled")+' onclick="go(-1)">Previous</button>';
+  h+=idx<n-1?'<button class="p" onclick="go(1)">Next</button>':(locked?'<span></span>':'<button class="p" id="sb" onclick="submit()">Submit ('+Object.keys(ans).length+'/'+n+' answered)</button>');
+  h+='</div>';if(review)h+='<p class="mut">Score: '+score()+' / '+n+'</p>';app.innerHTML=h;window.scrollTo(0,0);
+}
+function go(d){idx=Math.min(cur.questions.length-1,Math.max(0,idx+d));quiz()}
+async function pick(i){ans[idx]=i;quiz();await sb.from("attempts").upsert({user_id:me.id,set_id:cur.id,answers:ans,submitted:false,updated_at:new Date().toISOString()},{onConflict:"user_id,set_id"})}
+let armed=false;
+async function submit(){const un=cur.questions.length-Object.keys(ans).length;
+  if(un&&!armed){armed=true;document.getElementById("sb").textContent=un+" unanswered. Tap again to submit anyway";return}armed=false;
+  const {error}=await sb.rpc("submit_attempt",{p_set:cur.id,p_answers:ans});
+  if(error){msg="Submit failed: "+error.message;return leave()}
+  await load();review=true;idx=0;quiz();
+}
+async function leave(){cur=null;await load();home()}
+sb.auth.onAuthStateChange((e)=>{if(e==="SIGNED_OUT")loginView()});
+boot();
+</script></body></html>
