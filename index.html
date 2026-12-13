@@ -49,7 +49,7 @@ async function saveName(){const n=document.getElementById("nm").value.trim();if(
 async function load(){
   isAdmin=!!(await sb.rpc("is_admin")).data;
   sets=((await sb.from("sets").select("*").order("deadline")).data||[]).map(s=>({...s,dl:Date.parse(s.deadline)}));
-  mine={};((await sb.from("completions").select("set_id,submitted_at")).data||[]).filter(c=>true).forEach(c=>mine[c.set_id]=1);
+  mine={};((await sb.from("completions").select("set_id,submitted_at")).data||[]).forEach(c=>mine[c.set_id]=c.submitted_at);
   if(isAdmin){allProfiles=(await sb.from("profiles").select("id,name").order("name")).data||[];allDone=(await sb.from("completions").select("user_id,set_id")).data||[]}
 }
 function home(){
@@ -58,9 +58,9 @@ function home(){
   sets.filter(s=>!mine[s.id]&&s.dl>now&&s.dl-now<864e5).forEach(s=>h+='<div class="banner">⏰ “'+esc(s.title)+'” closes in '+left(s.dl-now)+'. You haven’t submitted yet.</div>');
   if("Notification" in window&&Notification.permission==="default")h+='<button onclick="askNotif()">Enable deadline alerts</button>';
   h+='<h2>Practice sets</h2>';if(!sets.length)h+='<div class="card mut">No sets yet.</div>';
-  sets.forEach(s=>{const d=!!mine[s.id],open=s.dl>now;
-    h+='<div class="card row"><div><b>'+esc(s.title)+'</b> <span class="tag">'+s.questions.length+' questions</span><div class="mut">'+(open?"Closes "+fmt(s.dl)+" ("+left(s.dl-now)+" left)":"Closed "+fmt(s.dl))+'</div></div><div>'+
-    (d?'<span class="ok">✓ Submitted</span> <button onclick="openSet(\''+s.id+'\',true)">Review</button>':open?'<button class="p" onclick="openSet(\''+s.id+'\')">Start / Continue</button>':'<span class="wr">Missed</span>')+'</div></div>'});
+  sets.forEach(s=>{const d=!!mine[s.id],open=s.dl>now,late=!open;
+    h+='<div class="card row"><div><b>'+esc(s.title)+'</b> <span class="tag">'+s.questions.length+' questions</span><div class="mut">'+(open?"Closes "+fmt(s.dl)+" ("+left(s.dl-now)+" left)":"Deadline passed "+fmt(s.dl))+'</div></div><div>'+
+    (d?'<span class="ok">✓ Submitted</span> '+(Date.parse(mine[s.id])>s.dl?'<span class="wr">Streak missed · submitted late</span>':'')+' <button onclick="openSet(\''+s.id+'\',true)">Review</button>':(late?'<span class="wr">Streak missed</span> ':'')+'<button class="p" onclick="openSet(\''+s.id+'\')">'+(late?'Attend anyway':'Start / Continue')+'</button>')+'</div></div>'});
   if(isAdmin)h+=adminHtml();app.innerHTML=h;
 }
 async function askNotif(){try{await Notification.requestPermission()}catch(e){}home()}
@@ -101,8 +101,8 @@ async function openSet(id,rv){
 }
 function score(){return cur.questions.reduce((a,q,i)=>a+(ans[i]===q.answer?1:0),0)}
 function quiz(){
-  const q=cur.questions[idx],n=cur.questions.length,locked=review||Date.now()>cur.dl;
-  let h='<div class="row"><button onclick="leave()">← Back</button><span class="mut">'+esc(cur.title)+(locked?"":" · closes "+fmt(cur.dl))+'</span></div><div class="bar" style="margin:12px 0"><i style="width:'+((idx+1)/n*100)+'%"></i></div><div class="card"><div class="mut">Question '+(idx+1)+' of '+n+' '+(q.category?'<span class="tag">'+esc(q.category)+'</span>':'')+'</div><p><b>'+esc(q.q)+'</b></p>';
+  const q=cur.questions[idx],n=cur.questions.length,locked=review;
+  let h='<div class="row"><button onclick="leave()">← Back</button><span class="mut">'+esc(cur.title)+(review?"":Date.now()>cur.dl?' · Deadline passed · streak missed':' · closes '+fmt(cur.dl))+'</span></div><div class="bar" style="margin:12px 0"><i style="width:'+((idx+1)/n*100)+'%"></i></div><div class="card"><div class="mut">Question '+(idx+1)+' of '+n+' '+(q.category?'<span class="tag">'+esc(q.category)+'</span>':'')+'</div><p><b>'+esc(q.q)+'</b></p>';
   q.options.forEach((o,i)=>{let c="opt";if(review){if(i===q.answer)c+=" good";else if(ans[idx]===i)c+=" bad"}else if(ans[idx]===i)c+=" sel";
     h+='<button class="'+c+'" '+(locked?"disabled":"")+' onclick="pick('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>'});
   if(review)h+='<p>'+(ans[idx]===q.answer?'<b class="ok">Correct.</b>':'<b class="wr">'+(ans[idx]==null?"Not answered.":"Not quite.")+'</b>')+' '+esc(q.explanation)+'</p>';

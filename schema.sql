@@ -32,13 +32,12 @@ create policy "attempts draft update" on attempts for update using (user_id = au
 -- completions: you see yours, admin sees all. No insert policy: only submit_attempt() can add rows.
 create policy "completions read" on completions for select using (user_id = auth.uid() or is_admin());
 
-create function submit_attempt(p_set uuid, p_answers jsonb) returns jsonb language plpgsql security definer set search_path=public as $$
+create or replace function submit_attempt(p_set uuid, p_answers jsonb) returns jsonb language plpgsql security definer set search_path=public as $$
 declare s sets%rowtype; sc int := 0; i int := 0; q jsonb;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
   select * into s from sets where id = p_set;
   if not found then raise exception 'No such set'; end if;
-  if now() > s.deadline then raise exception 'The deadline has passed'; end if;
   if exists (select 1 from completions where user_id = auth.uid() and set_id = p_set) then raise exception 'Already submitted'; end if;
   for q in select * from jsonb_array_elements(s.questions) loop
     if (p_answers ->> i::text) is not null and (p_answers ->> i::text)::int = (q ->> 'answer')::int then sc := sc + 1; end if;
